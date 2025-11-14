@@ -1,0 +1,40 @@
+{
+  "name": "my-playwright-project",
+  "version": "1.0.0",
+  "bin": "projection-downloader-async.js",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "devDependencies": {
+    "@playwright/test": "^1.54.1",
+    "playwright": "^1.54.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.8.3"
+  },
+  "dependencies": {
+    "axios": "^1.11.0",
+    "xlsx": "^0.18.5"
+  },
+  "pkg": {
+  "scripts": [
+    "projection-downloader-async.js",
+    "node_modules/axios/**/*.js"
+  ],
+  "assets": [
+    "user_*.json",
+    "config.json",
+    "config-hap-dap.json",
+    "node_modules/playwright-core/lib/server/**/*.png",
+    "node_modules/playwright-core/lib/server/**/*.zip",
+    "node_modules/axios/dist/node/axios.cjs"
+  ],
+  "targets": [
+    "node18-win-x64"
+  ]
+}
+}

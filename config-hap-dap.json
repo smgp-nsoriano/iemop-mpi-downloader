@@ -1,0 +1,9 @@
+{
+    "unit": "user_",
+    "excelFolder": "C:\\MPI-Downloads", 
+    "csvFolderHap": "C:\\", 
+    "csvFolderDap": "C:\\", 
+    "logFolder" : "C:\\MPILogs-HAP-DAP",
+    "csvFolderHap_": "\\\\192.168.1.4\\c$\\IEMOP NMMS\\Data\\MPIHAP", 
+    "csvFolderDap_": "\\\\192.168.1.4\\c$\\IEMOP NMMS\\Data\\MPIDAP"
+}

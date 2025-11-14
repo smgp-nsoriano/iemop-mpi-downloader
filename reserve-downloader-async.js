@@ -1,0 +1,482 @@
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const XLSX = require('xlsx');
+const axios = require('axios'); // <-- for API calls
+const https = require('https');
+
+const httpsAgent = new https.Agent({ rejectUnauthorized: false });
+// --- GLOBAL CRASH GUARDS ---
+process.on('unhandledRejection', (reason, p) => {
+  console.error('🔥 Unhandled Rejection at:', p, 'reason:', reason);
+});
+process.on('uncaughtException', err => {
+  console.error('💥 Uncaught Exception:', err);
+});
+
+const config = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'config.json'), 'utf-8'));
+const units = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'user_.json'), 'utf-8'));
+const username = 'eeri_01';
+const password = 'Ga$alloc2500';
+
+let isCompliance = null;
+let context = null;
+let popup = null;
+let isRunning = false;
+let reserveSchedulesExists = false;
+let errorCounter = 1;
+// === API LOGGING CONFIG ===
+const API_ENDPOINT = "https://122.54.73.61:441/api/logs";   // change this to your endpoint
+const BEARER_TOKEN = "oGf1apQoRfQiMqhpvjV2HG0Og8pGgJGarfk2AdWWjpMrtzPcof15zEoqb4RPjgi4";
+// Only 2 URLs
+const LOGIN_URLS = [
+  // "https://mpiuip.iemop.ph/mpi/logon.do",
+  // "https://mpiuib.iemop.ph/mpi/logon.do",
+
+  "https://mpiwebb.iemop.ph/mpi/logon.do",
+  "https://mpiwebp.iemop.ph/mpi/logon.do"
+];
+let currentUrlIndex = 0;
+
+async function writeLogToApi(message, url,errorMessage,unitNumber,marketRun,status) {
+  const date = new Date();
+  const timestamp = date.toLocaleTimeString('en-US', { hour12: false });
+  const payload = {
+    url: url,
+    message: message,
+    errorMessage: errorMessage,
+    unitNumber: unitNumber,
+    marketRun:marketRun,
+    status:status,
+    downloader:'RES'
+  };
+
+  try {
+    await axios.post(API_ENDPOINT, payload, {
+      headers: {
+        "Authorization": `Bearer ${BEARER_TOKEN}`,
+        "Content-Type": "application/json"
+      },
+      httpsAgent 
+    });
+    console.log(`[API LOG] ${timestamp} -Unit:${payload.unitNumber}|Run: ${payload.marketRun}|Status:${payload.status}|URL:${payload.url}|Message:${payload.message}`);
+  } catch (err) {
+    console.error("⚠ Failed to send log to API:", err.message);
+  }
+}
+
+(async () => {
+  await runUserAutomation() 
+  await performReserveExportProjection(popup,'HAP',true,false);
+  await performReserveExportProjection(popup,'DAP',true,true);
+  isCompliance = false;
+  setInterval(automationTick, 60 * 1000);
+})();
+
+async function deleteFolder(targetPath) {
+    if (fs.existsSync(targetPath)) {
+      try{
+        console.log(`[${username}] Deleting old profile...`);
+        fs.rmSync(targetPath, { recursive: true, force: true });
+        await new Promise(r => setTimeout(r, 3000)); // let Windows release locks
+      }catch(deleteError){
+        console.warn(`[${username}] ⚠ Failed to delete folder: ${deleteError.message}`);
+        const now = new Date();
+        const timeSuffix = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+        const newPath = `${targetPath}_${timeSuffix}`;
+
+        console.log(`[${username}] Using new profile path: ${newPath}`);
+        return newPath;
+      }
+    }
+
+    return targetPath;
+}
+
+async function runUserAutomation(attempt = 1) {
+  const MAX_RETRIES = 3;
+  let profilePath = `C:\\edge-profiles\\${username}-reserve-ui`;
+  const loginUrl = LOGIN_URLS[currentUrlIndex];
+  try{
+    await context?.close().catch(() => {});
+
+    profilePath = await deleteFolder(profilePath);
+
+    console.log('Profile:', profilePath);
+    context = await chromium.launchPersistentContext(profilePath, {
+      headless: true,
+      ignoreHTTPSErrors: true,
+      executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      args: [
+        '--no-first-run',
+        '--no-default-browser-check'
+      ]
+    });
+    //C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe
+    //C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe
+    //https://mpiuip.iemop.ph/mpi/logon.do
+    //https://mpiuib.iemop.ph/mpi/logon.do
+    //https://mpiwebb.iemop.ph/mpi/logon.do
+    //https://mpiwebp.iemop.ph/mpi/logon.do
+
+    
+    await writeLogToApi('Accessing IEMOP MPI',loginUrl,'',username,'All','');
+    const page = await context.newPage();
+    
+    await page.goto(loginUrl, { waitUntil: 'load', timeout: 50000 });
+    await page.fill('#username', username);
+    await page.fill('#password', password);
+
+    //await page.waitForTimeout(15000);
+   
+    const popupPromise = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Submit' }).click({ timeout: 20000 });
+    popup = await popupPromise;
+    // Wait for the popup to load its URL (optional, but safer)
+    await popup.waitForLoadState('domcontentloaded');
+    
+    // Get the popup URL
+    const popupUrl = popup.url();
+    //console.log('Popup URL:', popupUrl);
+    await writeLogToApi('successfully logged in to IEMOP MPI',loginUrl,'',username,'All','success');
+    writeLog(`Popup URL: ${popupUrl}`, username);
+
+    attempt = 1;
+    await popup.getByText('Market Result', { exact: true }).first().click({ timeout: 120000 });
+    await popup.waitForTimeout(3000);
+    await performReserveExportProjection(popup,'HAP',true,false);
+    await performReserveExportProjection(popup,'DAP',true,true);
+  }catch (error) {
+    //console.error(`[${username}] Error during automation:`, error.message);
+    await writeLogToApi('Error Accessing MPI',loginUrl,error.message,username,'All','failed');
+    if ((error.message.includes('net::ERR_CONNECTION') || error.message.includes('Timeout')) && attempt < MAX_RETRIES) {
+        console.warn(`[${username}] Retrying automation... (${attempt + 1}/${MAX_RETRIES})`);
+        await runUserAutomation(attempt + 1);
+    }else {
+      currentUrlIndex = currentUrlIndex === 0 ? 1 : 0;
+      console.error(`[${username}] ❌ Giving up after ${attempt} attempt(s).`);
+      await runUserAutomation(); // restart from scratch
+    }
+  }
+}
+
+async function automationTick(){
+  if (isRunning) {
+    console.log(`[${username}] Skipping tick — previous run still in progress.`);
+    return;
+  }
+  isRunning = true;
+
+  try {
+    if (!popup) {
+      console.log(`[${username}] No active popup. Restarting automation...`);
+      isRunning = false;
+      await runUserAutomation();
+      return;
+    }
+
+    const now = new Date();
+    const minute = now.getMinutes();
+    // if (minute % 5 === 3) {
+    //   if(!isCompliance){
+    //     isCompliance = true;
+    //     await popup.getByText('Compliance', { exact: true }).first().click({ timeout: 60000 });
+    //   }
+    //   for(const unit of units){
+    //     await popup.locator('[id^="SEL_"]').first().selectOption(unit.unitId);
+    //     await performExport(popup, unit.unitId,unit.unitName);
+    //   }
+    // }
+
+    if ([0, 10, 20, 40, 50].includes(minute) ) {
+      isCompliance = false;
+      //await performExportProjection(popup,'HAP',true,false);
+      await performReserveExportProjection(popup,'HAP',true,false);
+    }
+    if(minute === 30){
+      await performReserveExportProjection(popup,'DAP',true,true);
+    }
+  } catch (err) {
+    console.error(`[${username}] Export failed:`, err);
+    if (err.name === 'MaxExportRetryError' || err.message.includes('Timeout')) {
+      writeLog(`Export retries exceeded. Restarting browser.`, username);
+      return runUserAutomation(); // restart session
+    }
+  }finally {
+    isRunning = false;
+  }
+}
+
+async function performReserveExportProjection(popup, marketType, isExportAll, zeroMinute, attempt = 1) {
+  const loginUrl = LOGIN_URLS[currentUrlIndex];
+  const MAX_EXPORT_RETRIES = 1;
+  const now = new Date();
+  const requestHandler = (request) => {};
+
+  try {
+    let maxRetries = 3;
+    for (let filterAttempt = 1; filterAttempt <= maxRetries; filterAttempt++) {
+      console.log(`🔁 Attempt ${filterAttempt}: Checking for "Reserve Schedules"...`);
+
+      if(!reserveSchedulesExists){
+        await popup.getByText('Market Projections DisplaysRegional SummaryLMPsEnergy SchedulesReserve Schedules', { exact: true }).first().click({ timeout: 120000 });
+        await popup.getByText('Market Projections DisplaysRegional SummaryLMPsEnergy SchedulesReserve Schedules', { exact: true }).first().click({ timeout: 120000 });
+        await popup.getByText('Market Projections DisplaysRegional SummaryLMPsEnergy SchedulesReserve Schedules', { exact: true }).first().click({ timeout: 120000 });
+        await popup.waitForTimeout(3000);
+        await popup.locator('[id="DropdownMenuList.xMoarDa.moarOutputDisplays"]').getByRole('listitem').filter({ hasText: 'Reserve Schedules' }).click({ timeout: 120000 });
+         await popup.waitForTimeout(3000);
+        // Check if any TR inside NAV_CELL_TITLE contains "Energy Schedules"
+        await popup.waitForSelector('div#NAV_CELL table#NAV_CELL_TITLE tr[id^="TR_"] td div:has-text("Reserve Schedules")', { timeout: 120000 });
+        reserveSchedulesExists = await popup.$('div#NAV_CELL table#NAV_CELL_TITLE tr[id^="TR_"] td div:has-text("Reserve Schedules")');
+      }
+
+      if (reserveSchedulesExists) {
+        console.log('✅ Reserve Schedules');
+        if (zeroMinute) {
+          // Set minutes, seconds, milliseconds to 0
+          now.setMinutes(0, 0, 0);
+        } else {
+          let minutes = now.getMinutes();
+          let roundedMinutes = Math.ceil(minutes / 5) * 5;
+
+          if (roundedMinutes === 60) {
+            // Overflow: set minutes to 0 and increment hour
+            now.setMinutes(0, 0, 0);
+            now.setHours(now.getHours() + 1); // auto-rolls to next day if hour > 23
+          } else {
+            now.setMinutes(roundedMinutes, 0, 0);
+          }
+        }
+        const formattedDateTime = now.toLocaleString('en-US', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+
+        // Some locales add commas, remove them
+        const cleanDateTime = formattedDateTime.replace(',', '');
+        //console.log(`[${username}][${cleanDateTime}}] Performing export... `);
+        writeLog(`${marketType} Exporting ${cleanDateTime}`, username);
+        await writeLogToApi('Downloading..',loginUrl,'',username,marketType,'');
+
+        if(attempt == 1){
+            popup.on('request', requestHandler);
+            await popup.locator('#PFC_xMarket').selectOption(marketType,{ timeout: 80000 });
+            await popup.waitForTimeout(3000);
+            await popup.getByRole('textbox',{name: 'MM/dd/yyyy HH:mm'}).fill(cleanDateTime);
+            await popup.getByRole('textbox',{name: 'MM/dd/yyyy HH:mm'}).fill(cleanDateTime);
+            await popup.getByRole('button', { name: 'Apply' }).click({ timeout: 80000 });
+            await popup.waitForTimeout(211000); // 3 minutes
+        }
+
+        console.log(`${marketType} - ${cleanDateTime} : Loaded`);
+
+        if(marketType == 'HAP'){
+          await popup.waitForSelector('table[id^="GRID_"][id$="_DATA_TABLE_DATA_BODY"] tbody tr', { timeout: 40000 });
+
+                  // Optional: small wait to ensure table finishes loading
+          await popup.waitForTimeout(2000);
+
+                  // Extract table data dynamically
+          const tableData = await popup.$$eval('table[id^="GRID_"][id$="_DATA_TABLE_DATA_BODY"] tbody tr', rows => {
+            return rows.map(row => {
+            const cells = Array.from(row.querySelectorAll('td'));
+            return cells.map(cell => cell.innerText.trim());
+            });
+          });
+
+          const currentValue = await popup.locator('#PFC_xMarket').inputValue();
+          if(currentValue == 'HAP'){
+            const filteredRows = tableData.map(row => {
+            const rawDate = row[0]; // Interval End
+            const name = row[1];
+            const commodity = row[2];
+            const quantity = row[3];
+            const formattedDate = formatDateToIntervalEnd(rawDate);
+            return [formattedDate, name, commodity, quantity];
+          });
+
+          const headers = ['Interval End', 'Resource', 'Commodity', 'QTY'];
+          // Prepare CSV
+          const csvArray = [headers, ...filteredRows];
+          const rawCsv = XLSX.utils.sheet_to_csv(XLSX.utils.aoa_to_sheet(csvArray));
+          const csvData = rawCsv.replace(/\n/g, '\r\n');
+                      
+          // Save file
+          const timestamp = new Date().toISOString().replace(/[:T]/g, '-').split('.')[0];
+          const filename = `${marketType}-${username}-${timestamp}`;
+          const csvFolder = `${config.csvBaseFolder}BESS${marketType}`;
+          const csvPath = `${csvFolder}\\${filename}.csv`;
+          fs.writeFileSync(csvPath, csvData, 'utf-8');
+                      
+          //console.log(`💾 Saved CSV file: ${csvPath}`);
+          writeLog(`Exported ${cleanDateTime}`, `${marketType}-${username}`);
+          await writeLogToApi('Successfully Downloaded',loginUrl,'',username,marketType,'success');
+        }
+        }
+
+        if(marketType == 'DAP'){
+          await popup.locator('[id^="GRID_"][id$="_EXPORT_ICON"]').click({ timeout: 100000 });
+          const downloadPromise = popup.waitForEvent('download',{ timeout: 100000 });
+          if(!isExportAll){
+            await popup.getByText('Export Page').click({ timeout: 100000 });
+          }else{
+            await popup.getByText('Export All').click({ timeout: 100000 });
+          }
+          
+          const download = await downloadPromise;
+          
+          // ✅ Get original file name from the server
+          const originalFilename = download.suggestedFilename();
+          console.log(`[${username}] Original filename: ${originalFilename}`);
+
+          // ✅ Check if it contains "Energy Schedule"
+          if (!originalFilename.includes("Reserve Schedule")) {
+            //console.error(`[${username}] ❌ File does not match expected type. Found: ${originalFilename}`);
+            writeLog(`Export failed: unexpected file name (${originalFilename})`, username);
+            await writeLogToApi('Downloading failed. Page did not load properly.',loginUrl,'',username,marketType,'');
+            return; // Exit early
+          }
+
+          const timestamp = formatTimestamp();
+          const filename = `${marketType}-${username}-2-${timestamp}`;
+          const fileFolder = config.excelFolder;
+          
+          const filePath = `${fileFolder}\\${filename}.xls`;
+          await download.saveAs(filePath);
+          //console.log(`[${username}] ✅ Downloaded to ${filePath}`);
+
+        
+        // Read the workbook
+        const workbook = XLSX.readFile(filePath);
+        const sheetName = workbook.SheetNames[0];
+    
+        // Get raw sheet data as array of arrays (rows and columns)
+        const sheetArray = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+          header: 1, // Don't use headers, treat all rows as raw arrays
+          range: 3   // Start from 4th row (0-based index)
+        });
+    
+        // Optional: define your CSV headers manually
+        const headers = ['Interval End', 'Resource', 'Commodity', 'QTY'];
+    
+        // Extract just the desired columns
+        const filteredRows = sheetArray.map(row => {
+          const rawDate = row[0]; // Interval End
+          const name = row[1];
+          const commodity = row[2];
+          const quantity = row[3];
+          
+          const formattedDate = formatDateToIntervalEnd(rawDate);
+    
+          return [formattedDate, name, commodity, quantity];
+        });
+    
+        // Combine headers and filtered data
+        const csvArray = [headers, ...filteredRows];
+    
+        // Convert to CSV
+        const rawCsv = XLSX.utils.sheet_to_csv(XLSX.utils.aoa_to_sheet(csvArray));
+        const csvData = rawCsv.replace(/\n/g, '\r\n');
+    
+        // Save as CSV
+        const csvFolder = `${config.csvBaseFolder}BESS${marketType}`;
+        const csvPath = `${csvFolder}\\${filename}.csv`;
+        fs.writeFileSync(csvPath, csvData, 'utf-8');
+        //console.log(`[${username}] ✅ Converted to ${csvPath}`);
+        writeLog(`${marketType} Exported ${cleanDateTime}`, username);
+        await writeLogToApi('Successfully Downloaded',loginUrl,'',username,marketType,'success');
+        // ✅ Delete the original Excel file
+        fs.unlinkSync(filePath);
+        console.log(`[${username}] 🗑️ Deleted Excel file ${filePath}`);
+        }
+        errorCounter = 1;
+        break;
+    }else {
+          console.log('❌ Reserve Schedules not found');
+          await popup.waitForTimeout(3000);
+       }
+
+        // On last attempt, if still missing, log error
+       if (filterAttempt === maxRetries) {
+          console.log('❌ Failed to find "Reserve Schedules" after retries.');
+       }
+    }
+
+  } catch (error) {
+    //console.error(`[${username}] ${marketType} Export attempt ${attempt} failed: ${error.message}`);
+    writeLog(`${marketType} Export attempt ${attempt} failed ${error}`, username);
+
+
+    if(marketType == 'HAP'){
+      await writeLogToApi(`Download failed. MPI did not respond in time. Will try to download again after 10 mins.`,loginUrl,error.message,username,marketType,'failed');
+    }else{
+      await writeLogToApi(`Download failed. MPI did not respond in time. Will try to download again after 1 hour.`,loginUrl,error.message,username,marketType,'failed');
+    }
+
+    if (errorCounter < MAX_EXPORT_RETRIES) {
+      errorCounter++;
+    } 
+    else {
+      const err = new Error(`Export failed after ${MAX_EXPORT_RETRIES} attempts`);
+      err.name = 'MaxExportRetryError';
+      throw error;
+    }
+  }
+  finally {
+    popup.off('request', requestHandler);
+  }
+}
+
+function writeLog(message, username) {
+  const date = new Date();
+  const dateStr = date.toISOString().split('T')[0]; // e.g., "2025-08-04"
+  const timeStr = date.toLocaleTimeString('en-US', { hour12: false });
+
+  const logDir = config.logFolder; // Safer than __dirname when using pkg
+  //const logDir = path.resolve(__dirname, 'logs');
+  if (!fs.existsSync(logDir)) {
+    fs.mkdirSync(logDir, { recursive: true });
+  }
+
+  const logFilePath = path.join(logDir, `log-${dateStr}.txt`);
+  const logMessage = `[${timeStr}][${username}] ${message}\n`;
+
+  fs.appendFileSync(logFilePath, logMessage);
+  console.log(logMessage.trim()); // Optional: also show on console
+}
+
+function formatTimestamp(date = new Date()) {
+  const yyyy = date.getFullYear();
+  const MM = String(date.getMonth() + 1).padStart(2, '0'); // Months are zero-based
+  const dd = String(date.getDate()).padStart(2, '0');
+  const HH = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+
+  return `${yyyy}${MM}${dd}-${HH}${mm}`;
+}
+
+function formatDateToIntervalEnd(dateInput) {
+  try {
+    const date = new Date(dateInput);
+    if (isNaN(date)) return dateInput;
+
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const year = date.getFullYear();
+
+    let hours = date.getHours();
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    const seconds = String(date.getSeconds()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12 || 12; // convert 0 to 12 for 12-hour format
+
+    return `${month}/${day}/${year} ${hours}:${minutes}:${seconds} ${ampm}`;
+  } catch (err) {
+    return dateInput;
+  }
+}
+

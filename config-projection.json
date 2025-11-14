@@ -1,0 +1,6 @@
+{
+    "excelFolder": "C:\\MPI-Downloads", 
+    "csvBaseFolder": "C:\\", 
+    "logFolder" : "C:\\MPILogs-HAP-DAP",
+    "csvBaseFolder_": "\\\\192.168.1.4\\c$\\IEMOP NMMS\\Data\\MPI"
+}

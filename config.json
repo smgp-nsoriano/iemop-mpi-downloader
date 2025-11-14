@@ -1,0 +1,13 @@
+{
+    "unit": "user_2",
+    "excelFolder": "C:\\MPI-Downloads", 
+    "csvFolder": "C:\\ActualLoad", 
+    "csvBaseFolder": "C:\\MPI", 
+    "logFolder" : "C:\\MPI-Logs",
+    "csvFolder_server": "\\\\192.168.1.4\\c$\\IEMOP NMMS\\Data\\MPIACTUAL",
+    "csvBaseFolder_server": "\\\\192.168.1.4\\c$\\IEMOP NMMS\\Data\\MPI",
+    "csvFolder__": "\\\\192.168.202.137\\MPI Data\\MPIACTUAL",
+    "csvBaseFolder__": "\\\\192.168.202.137\\MPI Data\\MPI",
+    "csvFolder_Local": "C:\\IEMOP NMMS\\Data\\MPIACTUAL",
+    "csvBaseFolder_Local": "C:\\IEMOP NMMS\\Data\\MPI"
+}
